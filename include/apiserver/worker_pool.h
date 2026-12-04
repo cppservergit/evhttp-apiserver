@@ -43,8 +43,19 @@ void worker_pool_stop(void);
 /** \brief Gracefully shuts down the worker pool and destroys primitives. */
 void worker_pool_shutdown(void);
 
+/** \brief Snapshot of worker pool sizes and currently active threads. */
+typedef struct {
+    size_t fast_pool_size;
+    size_t slow_pool_size;
+    size_t fast_active_threads;
+    size_t slow_active_threads;
+} worker_pool_stats_t;
+
 /** \brief Retrieves the number of worker threads currently running. */
 size_t worker_pool_get_size(void);
+
+/** \brief Thread-safe snapshot of fast/slow worker pool sizes and active threads. */
+void worker_pool_get_stats(worker_pool_stats_t* out_stats);
 
 /** \brief Enqueues a task for a worker to process. It routes to the fast or slow pool automatically based on middleware context. Returns false if the target queue is full. */
 bool worker_pool_enqueue(http_task_t* task);

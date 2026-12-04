@@ -38,7 +38,7 @@
 #include <sys/eventfd.h>
 
 constexpr int REQUEST_TIMEOUT_SECONDS = 15;
-constexpr char SERVER_VERSION[] = "APIServer 1.0.6";
+constexpr char SERVER_VERSION[] = "APIServer 1.0.7";
 
 const char* get_server_version(void) {
     return SERVER_VERSION;

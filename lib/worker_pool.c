@@ -16,6 +16,8 @@
 #include <apiserver/raii.h>
 #include <apiserver/thread_error.h>
 #include <stdalign.h>
+#include <stdatomic.h>
+#include <time.h>
 
 typedef struct {
     alignas(64) pthread_cond_t cond;
@@ -25,9 +27,12 @@ typedef struct {
     pthread_t* workers;
     size_t size;
     size_t num_workers;
+    const char* name;
+    _Atomic size_t active_workers;
+    _Atomic time_t last_sat_warn_sec;
     bool shutdown;
     bool initialized;
-    char _padding[62];
+    char _padding[38];
 } pool_t;
 
 static pool_t g_fast_pool = {0};
@@ -233,9 +238,13 @@ static void* worker_thread_main(void* arg) {
         pool->size--;
         pthread_mutex_unlock(&pool->mutex);
         
+        atomic_fetch_add_explicit(&pool->active_workers, 1, memory_order_relaxed);
+        
         if (!atomic_load(&task->cancelled)) {
             worker_process_task(task);
         }
+        
+        atomic_fetch_sub_explicit(&pool->active_workers, 1, memory_order_relaxed);
         
         server_notify_task_done(task);
     }
@@ -249,6 +258,9 @@ static int init_pool(pool_t* pool, size_t num_workers, const char* name) {
     pthread_cond_init(&pool->cond, nullptr);
     pool->initialized = true;
     pool->num_workers = num_workers;
+    pool->name = name;
+    atomic_store_explicit(&pool->active_workers, 0, memory_order_relaxed);
+    atomic_store_explicit(&pool->last_sat_warn_sec, 0, memory_order_relaxed);
     pool->workers = calloc(num_workers, sizeof(pthread_t));
     if (!pool->workers) {
         char errbuf[256];
@@ -367,7 +379,21 @@ bool worker_pool_enqueue(http_task_t* task) {
         pool->tail = task;
     }
     pool->size++;
+    size_t queued_snap = pool->size;
     pthread_mutex_unlock(&pool->mutex);
+    
+    size_t active_snap = atomic_load_explicit(&pool->active_workers, memory_order_relaxed);
+    if (active_snap >= pool->num_workers && queued_snap >= pool->num_workers) {
+        struct timespec sat_ts;
+        clock_gettime(CLOCK_MONOTONIC, &sat_ts);
+        time_t prev_sec = atomic_load_explicit(&pool->last_sat_warn_sec, memory_order_relaxed);
+        if (sat_ts.tv_sec > prev_sec &&
+            atomic_compare_exchange_strong_explicit(&pool->last_sat_warn_sec, &prev_sec, sat_ts.tv_sec,
+                                                    memory_order_relaxed, memory_order_relaxed)) {
+            LOG_WARN("%s pool SATURATED: active=%zu/%zu queued=%zu uri=%s",
+                     pool->name ? pool->name : "?", active_snap, pool->num_workers, queued_snap, task->uri);
+        }
+    }
     
     // Unlock-before-Signal pattern: Wake up one thread outside the critical section
     // to prevent the woken thread from immediately blocking on the mutex.
@@ -377,4 +403,18 @@ bool worker_pool_enqueue(http_task_t* task) {
 
 size_t worker_pool_get_size(void) {
     return g_fast_pool.num_workers + g_slow_pool.num_workers;
+}
+
+void worker_pool_get_stats(worker_pool_stats_t* out_stats) {
+    if (!out_stats) return;
+    *out_stats = (worker_pool_stats_t){0};
+
+    if (g_fast_pool.initialized) {
+        out_stats->fast_pool_size = g_fast_pool.num_workers;
+        out_stats->fast_active_threads = atomic_load_explicit(&g_fast_pool.active_workers, memory_order_relaxed);
+    }
+    if (g_slow_pool.initialized) {
+        out_stats->slow_pool_size = g_slow_pool.num_workers;
+        out_stats->slow_active_threads = atomic_load_explicit(&g_slow_pool.active_workers, memory_order_relaxed);
+    }
 }

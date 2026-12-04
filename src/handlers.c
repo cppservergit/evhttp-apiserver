@@ -1,5 +1,6 @@
 #include "handlers.h"
 #include <apiserver/server.h>
+#include <apiserver/worker_pool.h>
 #include <apiserver/http_client.h>
 #include <apiserver/validation.h>
 #include <apiserver/config.h>
@@ -32,6 +33,9 @@
 void build_sysinfo_json_string(char* buf, size_t max_len) {
     server_request_stats_t stats = {0};
     server_get_request_stats(&stats);
+
+    worker_pool_stats_t pool_stats = {0};
+    worker_pool_get_stats(&pool_stats);
     
     uint64_t total_ram_kb = 0;
     uint64_t mem_usage_kb = 0;
@@ -49,6 +53,10 @@ void build_sysinfo_json_string(char* buf, size_t max_len) {
         "\"total_requests\":%" PRIu64 ","
         "\"average_processing_time_fast_ms\":%" PRIu64 ","
         "\"average_processing_time_slow_ms\":%" PRIu64 ","
+        "\"fast_pool_size\":%zu,"
+        "\"slow_pool_size\":%zu,"
+        "\"fast_active_threads\":%zu,"
+        "\"slow_active_threads\":%zu,"
         "\"total_ram_kb\":%" PRIu64 ","
         "\"memory_usage_kb\":%" PRIu64 ","
         "\"memory_usage_percentage\":%.2f,"
@@ -58,6 +66,10 @@ void build_sysinfo_json_string(char* buf, size_t max_len) {
         (uint64_t)stats.total_requests,
         (uint64_t)stats.avg_time_fast_ms,
         (uint64_t)stats.avg_time_slow_ms,
+        pool_stats.fast_pool_size,
+        pool_stats.slow_pool_size,
+        pool_stats.fast_active_threads,
+        pool_stats.slow_active_threads,
         total_ram_kb,
         mem_usage_kb,
         mem_usage_pct,
@@ -289,7 +301,7 @@ void rsysinfo_handler([[maybe_unused]] struct json_object* body, int* out_status
     const char* api_url = config_get_api_url();
 
     long http_code = 0;
-    struct json_object* remote_json = http_client_get_json(api_url, "/api/metrics", headers, 1, &http_code);
+    struct json_object* remote_json = http_client_get_json(api_url, "/metrics", headers, 1, &http_code);
     sodium_memzero(auth_header, sizeof(auth_header));
 
     append_remote_json_response(out_buf, remote_json, http_code);
@@ -453,11 +465,11 @@ void sales_handler(struct json_object* body, int* out_status, struct evbuffer* o
 void shippers_handler([[maybe_unused]] struct json_object* body, int* out_status, struct evbuffer* out_buf) {
     *out_status = HTTP_OK;
         
-    const char* user = context_get_user();
+    /*const char* user = context_get_user();
     const char* session = context_get_session_id();
     LOG_AUDIT("shippers_handler accessed by User: %s, SessionID: %s", 
               user ? user : "unknown", 
-              session ? session : "unknown");
+              session ? session : "unknown");*/
               
     if (!db_get_json(DB_0, "{CALL sp_shippers_view}", nullptr, 0, out_buf)) {
         *out_status = HTTP_INTERNAL;

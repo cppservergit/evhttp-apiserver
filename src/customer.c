@@ -51,7 +51,7 @@ static struct json_object* execute_login_request(void) {
     const char* headers[] = {"Content-Type: application/json"};
     long http_code = 0;
     
-    struct json_object* login_response = http_client_post_json(api_url, "/api/login", body_str, headers, 1, &http_code);
+    struct json_object* login_response = http_client_post_json(api_url, "/login", body_str, headers, 1, &http_code);
     
 
     sodium_memzero(escaped_pass, sizeof(escaped_pass));
@@ -172,7 +172,7 @@ struct json_object* customer_service_get_info(const char* customer_id, long* out
     
     const char* api_url = config_get_api_url();
     
-    struct json_object* remote_response = http_client_post_json(api_url, "/api/customer", body, headers, 2, out_http_code);
+    struct json_object* remote_response = http_client_post_json(api_url, "/customer", body, headers, 2, out_http_code);
 
     
     // Invalidate token cache on auth failure

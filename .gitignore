@@ -22,6 +22,7 @@ test/*
 !test/Makefile
 !test/validation-test.c
 !test/test.sh
+!test/test2.sh
 !test/concurrency-test.c
 !test/api-tester-cust.sh
 !test/api-tester-emp.sh

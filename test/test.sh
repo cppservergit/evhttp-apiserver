@@ -27,7 +27,7 @@ echo "Login successful!"
 echo "Extracted Token: ${TOKEN:0:20}... (truncated for display)"
 echo "Telemetry API Key: $TELEMETRY_API_KEY"
 
-NUM_REQUESTS=100
+NUM_REQUESTS=300
 echo "Running stress test with $NUM_REQUESTS requests to ALL endpoints..."
 
 # Running background jobs to simulate concurrency stress test
@@ -43,7 +43,7 @@ for i in $(seq 1 $NUM_REQUESTS); do
         curl -s -o /dev/null -X GET "$API_URL/sysinfo" -H "Authorization: Bearer $TELEMETRY_API_KEY"
         
         # Request to /rsysinfo (JWT)
-        curl -s -o /dev/null -X GET "$API_URL/rsysinfo" -H "Authorization: Bearer $TOKEN"
+       curl -s -o /dev/null -X GET "$API_URL/rsysinfo" -H "Authorization: Bearer $TOKEN"
         
         # Request to /rcustomer (JWT)
         curl -s -o /dev/null -X POST "$API_URL/rcustomer" \
