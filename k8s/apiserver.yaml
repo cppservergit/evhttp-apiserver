@@ -1,0 +1,277 @@
+# =============================================================================
+# MicroK8s Deployment Manifest for evhttp apiserver
+# =============================================================================
+# 1. Build and export the Docker image to a .tgz archive:
+#      docker build -t apiserver:latest .
+#      docker save apiserver:latest | gzip > apiserver.tgz
+#
+# 2. Copy apiserver.tgz to the MicroK8s host (if remote) and import it into MicroK8s:
+#      gunzip -c apiserver.tgz | microk8s ctr image import -
+#      microk8s ctr images ls | grep apiserver
+#
+# 3. Update the placeholder values in the Secret, ConfigMap, and Ingress
+#    below, then deploy:
+#      microk8s kubectl apply -f k8s/apiserver.yaml
+#
+# 4. After re-importing an updated image with the same tag, restart the pods:
+#      microk8s kubectl rollout restart deployment/apiserver -n apiserver
+# =============================================================================
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: apiserver
+  labels:
+    app.kubernetes.io/name: apiserver
+
+---
+# Non-sensitive configuration variables from apiserver.env
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: apiserver-config
+  namespace: apiserver
+  labels:
+    app.kubernetes.io/name: apiserver
+data:
+  # Enable/disable HTTP access logs
+  ACCESS_LOG: "false"
+
+  # Server tuning (changes require pod restart)
+  NUM_THREADS: "16"
+  MAX_QUEUE_SIZE: "10000"
+  FAST_POOL_PERCENTAGE: "60"
+  MAX_PAYLOAD_SIZE: "5242880"
+  SERVER_PORT: "8080"
+
+  # Remote login provider
+  LOGIN_PROVIDER: "http://10.97.0.31:8080"
+  LOGIN_URI: "/login"
+
+  # JWT expiration (seconds)
+  JWT_TIMEOUT_SECONDS: "300"
+
+  # Trusted reverse-proxy IP for accepting X-Forwarded-For headers.
+  # Note: lib/server.c performs an exact IP match; update to your Traefik pod/proxy IP if needed.
+  TRUST_PROXY_IP: "127.0.0.1"
+
+  # Comma-separated CORS allowed origins
+  CORS_ALLOWED_ORIGINS: "https://cppserver.com,app::android,app::ios"
+
+  # Uploads directory (backed by the apiserver-uploads PVC below)
+  UPLOADS_DIR: "/opt/uploads"
+
+  # Remote backend API base URL
+  API_URL: "http://10.97.0.31:8080"
+
+---
+# Sensitive configuration variables from apiserver.env
+# IMPORTANT: Replace all CHANGE_ME placeholders before applying, and do NOT
+# commit real credentials to version control. Alternatively, remove this
+# Secret block and create it out-of-band with `microk8s kubectl create secret`.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: apiserver-secret
+  namespace: apiserver
+  labels:
+    app.kubernetes.io/name: apiserver
+type: Opaque
+stringData:
+  # Database connection strings (up to DB_3 supported; DB_0 is required)
+  DB_0: "Driver=FreeTDS;SERVER=10.97.0.31;PORT=1433;DATABASE=demodb;UID=CHANGE_ME;PWD=CHANGE_ME;APP=apiserver;Encryption=off;ClientCharset=UTF-8"
+  DB_1: "Driver={PostgreSQL Unicode};Server=10.97.0.31;Port=5432;Database=testdb;Username=CHANGE_ME;Password=CHANGE_ME;ConnSettings=SET application_name='apiserver';TextAsLongVarchar=1;MaxLongVarcharSize=0;BoolsAsChar=0;"
+  # DB_2: ""
+  # DB_3: ""
+
+  # JWT signing secret and telemetry API key (generate with: openssl rand -hex 32)
+  JWT_SECRET: "CHANGE_ME_GENERATE_WITH_OPENSSL_RAND_HEX_32"
+  TELEMETRY_API_KEY: "CHANGE_ME_GENERATE_WITH_OPENSSL_RAND_HEX_32"
+
+  # Remote backend API credentials
+  API_USER: "CHANGE_ME"
+  API_PASS: "CHANGE_ME"
+  REMOTE_API_KEY: "CHANGE_ME"
+
+---
+# Persistent storage for UPLOADS_DIR (/opt/uploads) using MicroK8s hostpath-storage
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: apiserver-uploads
+  namespace: apiserver
+  labels:
+    app.kubernetes.io/name: apiserver
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: microk8s-hostpath
+  resources:
+    requests:
+      storage: 1Gi
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: apiserver
+  namespace: apiserver
+  labels:
+    app.kubernetes.io/name: apiserver
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apiserver
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apiserver
+    spec:
+      terminationGracePeriodSeconds: 30
+      # Matches USER 10001 (evhttp:evhttp) defined in Dockerfile
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: apiserver
+          image: apiserver:latest
+          # Use Never so Kubernetes loads the locally imported image from containerd
+          imagePullPolicy: Never
+          tty: true # non-buffered stdout logs - prints immediately
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          # Inject all variables from ConfigMap and Secret as environment variables
+          envFrom:
+            - configMapRef:
+                name: apiserver-config
+            - secretRef:
+                name: apiserver-secret
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "64Mi"
+            limits:
+              cpu: "2000m"
+              memory: "512Mi"
+          startupProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 2
+            failureThreshold: 15
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          volumeMounts:
+            - name: uploads
+              mountPath: /opt/uploads
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: apiserver-uploads
+        - name: tmp
+          emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apiserver
+  namespace: apiserver
+  labels:
+    app.kubernetes.io/name: apiserver
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: apiserver
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+
+---
+# Traefik global default TLSOption (lives in Traefik's 'ingress' namespace)
+# Enforces TLS 1.3 minimum so clients cannot downgrade to TLS 1.2 (which lacks PQ key exchange).
+# Leaving curvePreferences unset keeps Go's default hybrid PQ groups (X25519MLKEM768,
+# SecP256r1MLKEM768, SecP384r1MLKEM1024) preferred with classical X25519 fallback.
+apiVersion: traefik.io/v1alpha1
+kind: TLSOption
+metadata:
+  name: default
+  namespace: ingress
+spec:
+  minVersion: VersionTLS13
+  # Uncomment to reject non-PQ TLS 1.3 clients (strict PQ-only):
+  # curvePreferences:
+  #   - X25519MLKEM768
+
+---
+# Traefik Ingress (HTTPS only)
+# Uses Traefik's built-in default TLS cert out of the box (no Secret required in dev).
+# For production with cert-manager, uncomment the cluster-issuer annotation and spec.tls below.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: apiserver-ingress
+  namespace: apiserver
+  labels:
+    app.kubernetes.io/name: apiserver
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    # cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: traefik
+  # Uncomment for production TLS (e.g. managed by cert-manager):
+  # tls:
+  #   - hosts:
+  #       - api.example.com
+  #     secretName: apiserver-tls
+  rules:
+    # Update to your domain name, or remove `host` to match any Host/IP
+    - host: api.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: apiserver
+                port:
+                  number: 80

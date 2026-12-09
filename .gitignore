@@ -48,3 +48,4 @@ examples/
 .agents/
 odbctest.c
 odbctest
+k8s/apiserver-dev.yaml

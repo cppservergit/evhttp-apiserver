@@ -29,7 +29,7 @@ fi
 echo "Target API: $API_URL"
 echo "Attempting to login with username: $USERNAME"
 
-LOGIN_RESPONSE=$(curl -sS -X POST "$API_URL/login" \
+LOGIN_RESPONSE=$(curl -ksS -X POST "$API_URL/login" \
     -H "Content-Type: application/json" \
     -d "{\"username\": \"$USERNAME\", \"password\": \"$PASSWORD\"}")
 
@@ -52,6 +52,7 @@ emit_get() {
     local path="$1"
     local auth="${2:-}"
     printf 'url = "%s%s"\n' "$API_URL" "$path"
+    printf 'insecure\n'
     printf 'request = "GET"\n'
     if [ -n "$auth" ]; then
         printf 'header = "Authorization: Bearer %s"\n' "$auth"
@@ -66,6 +67,7 @@ emit_post() {
     local auth="$2"
     local escaped_body="$3"
     printf 'url = "%s%s"\n' "$API_URL" "$path"
+    printf 'insecure\n'
     printf 'request = "POST"\n'
     printf 'header = "Content-Type: application/json"\n'
     printf 'header = "Authorization: Bearer %s"\n' "$auth"

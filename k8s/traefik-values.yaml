@@ -1,0 +1,42 @@
+deployment:
+  kind: DaemonSet
+
+global:
+  checkNewVersion: true
+  sendAnonymousUsage: false
+
+# Bind directly to node ports 80/443 (matching MicroK8s built-in ingress)
+ports:
+  web:
+    port: 8000
+    exposedPort: 80
+    hostPort: 80
+  websecure:
+    port: 8443
+    exposedPort: 443
+    hostPort: 443
+
+# ClusterIP avoids a <pending> LoadBalancer service when MetalLB is not enabled
+service:
+  enabled: true
+  spec:
+    type: ClusterIP
+
+providers:
+  kubernetesCRD:
+    enabled: true
+  kubernetesIngress:
+    enabled: true
+  kubernetesGateway:
+    enabled: false
+
+gateway:
+  enabled: false
+
+# Explicit v3.8.0 hardening flags (passed as args for chart-version independence)
+additionalArguments:
+  - "--providers.kubernetescrd.safeNaming=true"
+  - "--entrypoints.web.http.aliasHeadersStrategy=delete"
+  - "--entrypoints.websecure.http.aliasHeadersStrategy=delete"
+  - "--entrypoints.traefik.http.aliasHeadersStrategy=delete"
+  - "--entrypoints.metrics.http.aliasHeadersStrategy=delete"

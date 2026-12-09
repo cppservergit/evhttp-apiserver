@@ -39,7 +39,7 @@ ENV CFLAGS="-O2" \
 
 # 2. Compile Minimal libcurl
 WORKDIR /tmp/curl
-RUN wget -q https://github.com/curl/curl/releases/download/curl-8_21_0/curl-8.21.0.tar.gz -O curl.tar.gz \
+RUN wget -q https://github.com/curl/curl/releases/download/curl-8_23_0/curl-8.23.0.tar.gz -O curl.tar.gz \
     && tar -xvf curl.tar.gz --strip-components=1 \
     && ./configure --prefix=/usr --with-ssl --with-zlib --enable-threaded-resolver \
        --disable-dict --disable-file --disable-ftp --disable-gopher --disable-imap \
@@ -61,7 +61,7 @@ RUN wget -q https://github.com/libevent/libevent/releases/download/release-2.1.1
 
 # 4. Compile Minimal json-c
 WORKDIR /tmp/json-c
-RUN wget -q https://github.com/json-c/json-c/archive/refs/tags/json-c-0.18-20240915.tar.gz -O json-c.tar.gz \
+RUN wget -q https://github.com/json-c/json-c/archive/refs/tags/json-c-0.19-20260627.tar.gz -O json-c.tar.gz \
     && tar -xvf json-c.tar.gz --strip-components=1 \
     && mkdir build && cd build \
     && cmake .. \
@@ -85,7 +85,7 @@ RUN wget -q https://github.com/lurcher/unixODBC/releases/download/v2.3.14/unixOD
 
 # 6. Compile Minimal FreeTDS
 WORKDIR /tmp/freetds
-RUN wget -q https://www.freetds.org/files/stable/freetds-1.5.18.tar.gz -O freetds.tar.gz \
+RUN wget -q https://www.freetds.org/files/stable/freetds-1.6.tar.gz -O freetds.tar.gz \
     && tar -xvf freetds.tar.gz --strip-components=1 \
     && ./configure --prefix=/usr --with-unixodbc=/usr --with-openssl=/usr \
        --enable-msdblib --disable-libiconv --disable-krb5 --disable-gssapi \
@@ -109,7 +109,7 @@ RUN wget -q https://download.libsodium.org/libsodium/releases/libsodium-1.0.22-s
 
 # 9. Compile Minimal libpq (Drop-in replacement)
 WORKDIR /tmp/postgresql
-RUN wget -q https://ftp.postgresql.org/pub/source/v18.4/postgresql-18.4.tar.bz2 -O postgresql.tar.bz2 \
+RUN wget -q https://ftp.postgresql.org/pub/source/v19.0/postgresql-19.0.tar.bz2 -O postgresql.tar.bz2 \
     && tar -xjf postgresql.tar.bz2 --strip-components=1 \
     && ./configure --without-readline --without-zlib --without-gssapi \
        --without-ldap --without-pam --without-icu --without-bonjour --with-ssl=openssl \
