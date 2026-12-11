@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # -----------------------------------------------------------------------------
-# Base Image: gcc:latest (GCC 16.1) with precompiled dependencies
+# Base Image: gcc:latest (GCC 16.2) with precompiled dependencies
 # Build with: docker build -t apiserver-base:latest -f Dockerfile.base .
 # -----------------------------------------------------------------------------
 FROM gcc:latest
@@ -39,7 +39,7 @@ ENV CFLAGS="-O2" \
 
 # 2. Compile Minimal libcurl
 WORKDIR /tmp/curl
-RUN wget -q https://github.com/curl/curl/releases/download/curl-8_23_0/curl-8.23.0.tar.gz -O curl.tar.gz \
+RUN wget -q https://github.com/curl/curl/releases/download/curl-8_24_0/curl-8.24.0.tar.gz -O curl.tar.gz \
     && tar -xvf curl.tar.gz --strip-components=1 \
     && ./configure --prefix=/usr --with-ssl --with-zlib --enable-threaded-resolver \
        --disable-dict --disable-file --disable-ftp --disable-gopher --disable-imap \
@@ -85,7 +85,7 @@ RUN wget -q https://github.com/lurcher/unixODBC/releases/download/v2.3.14/unixOD
 
 # 6. Compile Minimal FreeTDS
 WORKDIR /tmp/freetds
-RUN wget -q https://www.freetds.org/files/stable/freetds-1.6.tar.gz -O freetds.tar.gz \
+RUN wget -q https://www.freetds.org/files/stable/freetds-1.6.3.tar.gz -O freetds.tar.gz \
     && tar -xvf freetds.tar.gz --strip-components=1 \
     && ./configure --prefix=/usr --with-unixodbc=/usr --with-openssl=/usr \
        --enable-msdblib --disable-libiconv --disable-krb5 --disable-gssapi \

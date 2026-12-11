@@ -52,9 +52,9 @@ data:
   # JWT expiration (seconds)
   JWT_TIMEOUT_SECONDS: "300"
 
-  # Trusted reverse-proxy IP for accepting X-Forwarded-For headers.
-  # Note: lib/server.c performs an exact IP match; update to your Traefik pod/proxy IP if needed.
-  TRUST_PROXY_IP: "127.0.0.1"
+  # Trusted reverse-proxy IP(s) or CIDR range(s) (comma-separated) for X-Forwarded-For.
+  # Matches MicroK8s's default Calico pod CIDR; NetworkPolicy below restricts ingress to Traefik only.
+  TRUST_PROXY_IP: "10.1.0.0/16"
 
   # Comma-separated CORS allowed origins
   CORS_ALLOWED_ORIGINS: "https://cppserver.com,app::android,app::ios"
@@ -224,6 +224,34 @@ spec:
       port: 80
       targetPort: http
       protocol: TCP
+
+---
+# Restrict ingress to apiserver:8080 strictly to the Traefik pod(s) in the 'ingress' namespace
+# so no other pod in TRUST_PROXY_IP (10.1.0.0/16) can connect directly or spoof X-Forwarded-For.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: apiserver-allow-traefik
+  namespace: apiserver
+  labels:
+    app.kubernetes.io/name: apiserver
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: apiserver
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8080
 
 ---
 # Traefik global default TLSOption (lives in Traefik's 'ingress' namespace)

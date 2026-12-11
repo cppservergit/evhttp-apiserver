@@ -9,8 +9,10 @@
 #include <libgen.h>
 #include <linux/limits.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <ctype.h>
 #include <errno.h>
+#include <arpa/inet.h>
 
 static unsigned long safe_strtoul_env(const char* env_val, unsigned long default_val, unsigned long max_val) {
     if (!env_val || !*env_val) return default_val;
@@ -52,7 +54,17 @@ static char g_jwt_secret[MAX_CONFIG_STR] = {0};
 static char g_remote_api_key[MAX_CONFIG_STR] = {0};
 static char g_telemetry_api_key[MAX_CONFIG_STR] = {0};
 static long g_jwt_timeout_seconds = 3600;
+typedef struct {
+    uint8_t network[16];
+    uint8_t mask[16];
+    int family;
+} trusted_proxy_cidr_t;
+
 static char g_trust_proxy_ip[MAX_CONFIG_STR] = {0};
+static char g_trust_proxy_exact[INET6_ADDRSTRLEN] = {0};
+static trusted_proxy_cidr_t g_trusted_proxies[64] = {0};
+static size_t g_trusted_proxy_count = 0;
+static bool g_trusted_proxy_single_exact = false;
 static char g_allowed_origin[MAX_CONFIG_STR] = {0};
 static char g_allowed_origin_copy[MAX_CONFIG_STR] = {0};
 static char* g_allowed_origin_ptrs[64] = {0};
@@ -152,6 +164,102 @@ static void load_env_string(const char* key, char* dest, size_t dest_size, bool 
     }
 }
 
+static void parse_trusted_proxies(void) {
+    g_trusted_proxy_count = 0;
+    g_trusted_proxy_single_exact = false;
+    g_trust_proxy_exact[0] = '\0';
+
+    if (g_trust_proxy_ip[0] == '\0') return;
+
+    char copy[MAX_CONFIG_STR];
+    (void)strlcpy(copy, g_trust_proxy_ip, sizeof(copy));
+
+    bool saw_cidr = false;
+    char first_exact[INET6_ADDRSTRLEN] = {0};
+
+    char* saveptr = nullptr;
+    char* token = strtok_r(copy, ",", &saveptr);
+    while (token != nullptr && g_trusted_proxy_count < 64) {
+        token = trim_whitespace(token);
+        if (token[0] == '\0') {
+            token = strtok_r(nullptr, ",", &saveptr);
+            continue;
+        }
+
+        char entry_buf[INET6_ADDRSTRLEN + 8];
+        (void)strlcpy(entry_buf, token, sizeof(entry_buf));
+
+        char* slash = strchr(entry_buf, '/');
+        const char* prefix_str = nullptr;
+        if (slash) {
+            *slash = '\0';
+            prefix_str = slash + 1;
+            saw_cidr = true;
+        }
+
+        uint8_t addr[16] = {0};
+        int family = 0;
+        int max_bits = 0;
+        int addr_len = 0;
+
+        if (inet_pton(AF_INET, entry_buf, addr) == 1) {
+            family = AF_INET;
+            max_bits = 32;
+            addr_len = 4;
+        } else if (inet_pton(AF_INET6, entry_buf, addr) == 1) {
+            family = AF_INET6;
+            max_bits = 128;
+            addr_len = 16;
+        } else {
+            LOG_WARN("Invalid TRUST_PROXY_IP entry '%s'; ignoring.", token);
+            token = strtok_r(nullptr, ",", &saveptr);
+            continue;
+        }
+
+        int prefix = max_bits;
+        if (prefix_str) {
+            char* endptr = nullptr;
+            errno = 0;
+            long parsed = strtol(prefix_str, &endptr, 10);
+            if (prefix_str[0] == '\0' || errno != 0 || *endptr != '\0' || parsed < 0 || parsed > max_bits) {
+                LOG_WARN("Invalid CIDR prefix in TRUST_PROXY_IP entry '%s'; ignoring.", token);
+                token = strtok_r(nullptr, ",", &saveptr);
+                continue;
+            }
+            prefix = (int)parsed;
+        }
+
+        trusted_proxy_cidr_t* rule = &g_trusted_proxies[g_trusted_proxy_count];
+        memset(rule->mask, 0, sizeof(rule->mask));
+        memset(rule->network, 0, sizeof(rule->network));
+
+        int full_bytes = prefix / 8;
+        int rem_bits = prefix % 8;
+        if (full_bytes > 0) {
+            memset(rule->mask, 0xFF, (size_t)full_bytes);
+        }
+        if (rem_bits > 0) {
+            rule->mask[full_bytes] = (uint8_t)(0xFFU << (8 - rem_bits));
+        }
+        for (int i = 0; i < addr_len; i++) {
+            rule->network[i] = addr[i] & rule->mask[i];
+        }
+        rule->family = family;
+
+        if (g_trusted_proxy_count == 0 && !slash) {
+            (void)strlcpy(first_exact, entry_buf, sizeof(first_exact));
+        }
+        g_trusted_proxy_count++;
+
+        token = strtok_r(nullptr, ",", &saveptr);
+    }
+
+    if (g_trusted_proxy_count == 1 && !saw_cidr && first_exact[0] != '\0') {
+        (void)strlcpy(g_trust_proxy_exact, first_exact, sizeof(g_trust_proxy_exact));
+        g_trusted_proxy_single_exact = true;
+    }
+}
+
 static void parse_cors_origins(void) {
     if (g_allowed_origin[0] == '\0') return;
     
@@ -192,6 +300,7 @@ static void apply_initial_config_vars(void) {
         g_jwt_timeout_seconds = safe_strtol_env(getenv("JWT_TIMEOUT_SECONDS"), 3600, 1, 86400 * 30);
     }
     
+    parse_trusted_proxies();
     parse_cors_origins();
 }
 
@@ -301,6 +410,55 @@ const char* config_get_telemetry_api_key(void) {
 
 const char* config_get_trust_proxy_ip(void) {
     return g_trust_proxy_ip;
+}
+
+bool config_is_trusted_proxy(const char* peer_ip) {
+    if (!peer_ip || peer_ip[0] == '\0' || g_trusted_proxy_count == 0) {
+        return false;
+    }
+
+    if (g_trusted_proxy_single_exact && strcmp(peer_ip, g_trust_proxy_exact) == 0) {
+        return true;
+    }
+
+    uint8_t peer_addr[16] = {0};
+    int peer_family = 0;
+    int addr_len = 0;
+
+    if (inet_pton(AF_INET, peer_ip, peer_addr) == 1) {
+        peer_family = AF_INET;
+        addr_len = 4;
+    } else if (inet_pton(AF_INET6, peer_ip, peer_addr) == 1) {
+        static const uint8_t v4_mapped_prefix[12] = {
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF
+        };
+        if (memcmp(peer_addr, v4_mapped_prefix, 12) == 0) {
+            memmove(peer_addr, peer_addr + 12, 4);
+            peer_family = AF_INET;
+            addr_len = 4;
+        } else {
+            peer_family = AF_INET6;
+            addr_len = 16;
+        }
+    } else {
+        return false;
+    }
+
+    for (size_t i = 0; i < g_trusted_proxy_count; i++) {
+        const trusted_proxy_cidr_t* rule = &g_trusted_proxies[i];
+        if (rule->family != peer_family) continue;
+
+        bool match = true;
+        for (int b = 0; b < addr_len; b++) {
+            if ((peer_addr[b] & rule->mask[b]) != rule->network[b]) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+
+    return false;
 }
 
 const char* config_get_uploads_dir(void) {

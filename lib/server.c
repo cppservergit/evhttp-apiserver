@@ -38,7 +38,7 @@
 #include <sys/eventfd.h>
 
 constexpr int REQUEST_TIMEOUT_SECONDS = 15;
-constexpr char SERVER_VERSION[] = "APIServer 1.0.7";
+constexpr char SERVER_VERSION[] = "APIServer 1.0.8";
 
 const char* get_server_version(void) {
     return SERVER_VERSION;
@@ -61,27 +61,23 @@ static bool is_trusted_proxy(struct evhttp_request* req, const char** out_peer_i
 
     if (strcmp(peer_ip, "unknown") == 0) return false;
 
-    const char* trusted_proxy = config_get_trust_proxy_ip();
-
-    if (trusted_proxy[0] != '\0' && strcmp(peer_ip, trusted_proxy) == 0) {
-        return true;
-    }
-    
-    return false;
+    return config_is_trusted_proxy(peer_ip);
 }
 
 static const char* server_extract_client_ip(struct evhttp_request* req) {
     const struct evkeyvalq* headers = evhttp_request_get_input_headers(req);
     const char* x_forwarded_for = evhttp_find_header(headers, "X-Forwarded-For");
 
-    if (!x_forwarded_for || !is_trusted_proxy(req, nullptr)) {
+    const char* peer_ip = nullptr;
+    if (!x_forwarded_for || !is_trusted_proxy(req, &peer_ip)) {
         if (x_forwarded_for) {
-            const char* peer_ip = nullptr;
-            is_trusted_proxy(req, &peer_ip);
             LOG_WARN("Untrusted X-Forwarded-For header '%s' from peer %s for URI %s",
                      x_forwarded_for, peer_ip ? peer_ip : "unknown", evhttp_request_get_uri(req));
         }
         
+        if (peer_ip) {
+            return peer_ip;
+        }
         struct evhttp_connection* evcon = evhttp_request_get_connection(req);
         if (evcon) {
             return server_get_client_ip_fast(evcon);

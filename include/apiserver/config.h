@@ -80,8 +80,11 @@ const char* config_get_telemetry_api_key(void);
 /** \brief Retrieves the JWT expiration timeout in seconds. */
 long config_get_jwt_timeout_seconds(void);
 
-/** \brief Retrieves the trusted proxy IP for X-Forwarded-For processing. */
+/** \brief Retrieves the trusted proxy IP/CIDR configuration string for X-Forwarded-For processing. */
 const char* config_get_trust_proxy_ip(void);
+
+/** \brief Checks if a peer IP matches any configured trusted proxy IP or CIDR range. */
+bool config_is_trusted_proxy(const char* peer_ip);
 
 /** \brief Checks if a CORS Origin is allowed by configuration. */
 bool config_is_origin_allowed(const char* origin);

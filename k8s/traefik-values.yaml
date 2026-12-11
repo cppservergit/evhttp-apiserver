@@ -1,6 +1,13 @@
 deployment:
   kind: DaemonSet
 
+# Terminate the existing pod before starting the replacement so hostPort 80/443 can rebind on a single node
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+    maxSurge: 0
+
 global:
   checkNewVersion: true
   sendAnonymousUsage: false
